@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: robot_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Stellt sicher, dass die DB bereit ist, bevor die API startet (Vermeidet Race Conditions)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: robot_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  api:
+    build: ./backend
+    container_name: robot_api
+    restart: unless-stopped
+    ports:
+      # Host-Port 4000 gemappt auf 3000, um Konflikte mit dem Frontend zu vermeiden
+      - "4000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/usr/src/app
+      # Verhindert das Überschreiben der Container-Module durch lokale node_modules
+      - /usr/src/app/node_modules
+
+  web:
+    build: ./frontend
+    container_name: robot_web
+    ports:
+      - "3000:3000"
+    environment:
+      # Verweist auf den extern gemappten API-Port
+      REACT_APP_API_URL: http://localhost:4000
+      WATCHPACK_POLLING: "true"
+    stdin_open: true
+    tty: true
+    depends_on:
+      - api
+    volumes:
+      - ./frontend:/usr/src/app
+      - /usr/src/app/node_modules
+
+volumes:
+  pgdata:
